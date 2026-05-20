@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reaktionszeit-Duell</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0f0f13;
+      color: #e0e0e0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #888;
+      margin-bottom: 2.5rem;
+    }
+
+    #arena {
+      width: 360px;
+      height: 360px;
+      border-radius: 50%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.08s ease;
+      background: #1e1e2a;
+      border: 3px solid #2a2a3a;
+      position: relative;
+      box-shadow: 0 0 60px #0008;
+    }
+
+    #arena:active { transform: scale(0.97); }
+
+    #arena.waiting {
+      background: #1e1e2a;
+      border-color: #2a2a3a;
+    }
+
+    #arena.ready {
+      background: #0a3d0a;
+      border-color: #1aff1a;
+      box-shadow: 0 0 80px #1aff1a55;
+    }
+
+    #arena.too-early {
+      background: #3d0a0a;
+      border-color: #ff4444;
+      box-shadow: 0 0 80px #ff444455;
+    }
+
+    #arena.countdown {
+      background: #1e2a1e;
+      border-color: #334433;
+    }
+
+    #message {
+      font-size: 1.6rem;
+      font-weight: 700;
+      text-align: center;
+      padding: 0 2rem;
+      line-height: 1.4;
+      pointer-events: none;
+    }
+
+    #sub {
+      font-size: 0.85rem;
+      color: #666;
+      margin-top: 0.6rem;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    #result-ms {
+      font-size: 4rem;
+      font-weight: 800;
+      color: #1aff1a;
+      pointer-events: none;
+    }
+
+    #scoreboard {
+      margin-top: 2.5rem;
+      width: 360px;
+    }
+
+    #scoreboard h2 {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #555;
+      margin-bottom: 0.8rem;
+    }
+
+    #scores {
+      display: flex;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+
+    .score-chip {
+      background: #1e1e2a;
+      border: 1px solid #2a2a3a;
+      border-radius: 6px;
+      padding: 0.35rem 0.75rem;
+      font-size: 0.9rem;
+      font-variant-numeric: tabular-nums;
+      color: #ccc;
+      transition: border-color 0.3s;
+    }
+
+    .score-chip.best {
+      border-color: #1aff1a;
+      color: #1aff1a;
+    }
+
+    #stats {
+      margin-top: 1.2rem;
+      font-size: 0.8rem;
+      color: #555;
+      display: flex;
+      gap: 1.5rem;
+    }
+
+    #stats span { color: #999; }
+
+    .dot-ring {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      animation: none;
+    }
+
+    @keyframes pulse-ring {
+      0%   { transform: scale(1);    opacity: 0.6; border-color: #1aff1a; }
+      100% { transform: scale(1.12); opacity: 0;   border-color: #1aff1a; }
+    }
+
+    #arena.ready .dot-ring {
+      animation: pulse-ring 0.9s ease-out infinite;
+    }
+  </style>
+</head>
+<body>
+
+<h1>Reaktionszeit-Duell</h1>
+
+<div id="arena" class="waiting" onclick="handleClick()">
+  <div class="dot-ring"></div>
+  <div id="message">Klicke zum Starten</div>
+  <div id="sub"></div>
+</div>
+
+<div id="scoreboard">
+  <h2>Letzte Runden</h2>
+  <div id="scores"></div>
+  <div id="stats"></div>
+</div>
+
+<script>
+  const arena   = document.getElementById('arena');
+  const message = document.getElementById('message');
+  const sub     = document.getElementById('sub');
+  const scoresEl= document.getElementById('scores');
+  const statsEl = document.getElementById('stats');
+
+  // States: idle | countdown | ready | result | too-early
+  let state = 'idle';
+  let startTime = 0;
+  let timer = null;
+  let scores = JSON.parse(localStorage.getItem('rz_scores') || '[]');
+
+  function setState(s) {
+    state = s;
+    arena.className = '';
+    if (s === 'countdown') arena.classList.add('countdown');
+    else if (s === 'ready')     arena.classList.add('ready');
+    else if (s === 'too-early') arena.classList.add('too-early');
+    else                        arena.classList.add('waiting');
+  }
+
+  function handleClick() {
+    if (state === 'idle' || state === 'result') {
+      startCountdown();
+    } else if (state === 'countdown') {
+      tooEarly();
+    } else if (state === 'ready') {
+      recordTime();
+    } else if (state === 'too-early') {
+      startCountdown();
+    }
+  }
+
+  function startCountdown() {
+    setState('countdown');
+    message.textContent = 'Warte auf Grün…';
+    sub.textContent = '';
+
+    const delay = 1500 + Math.random() * 3500;
+    timer = setTimeout(() => {
+      setState('ready');
+      message.textContent = 'JETZT!';
+      sub.textContent = 'Klick!';
+      startTime = performance.now();
+    }, delay);
+  }
+
+  function tooEarly() {
+    clearTimeout(timer);
+    setState('too-early');
+    message.textContent = 'Zu früh!';
+    sub.textContent = 'Klicke zum erneuten Versuch';
+  }
+
+  function recordTime() {
+    const ms = Math.round(performance.now() - startTime);
+    setState('result');
+
+    // Show result
+    message.innerHTML = `<span id="result-ms">${ms} ms</span>`;
+    sub.textContent = rating(ms) + ' · Klicken für nächste Runde';
+
+    scores.unshift(ms);
+    if (scores.length > 10) scores.pop();
+    localStorage.setItem('rz_scores', JSON.stringify(scores));
+    renderScores();
+  }
+
+  function rating(ms) {
+    if (ms < 180) return '⚡ Blitz-Reflex!';
+    if (ms < 220) return 'Ausgezeichnet';
+    if (ms < 270) return 'Sehr gut';
+    if (ms < 320) return 'Gut';
+    if (ms < 400) return 'Durchschnittlich';
+    return 'Übung macht den Meister';
+  }
+
+  function renderScores() {
+    if (scores.length === 0) { scoresEl.innerHTML = ''; statsEl.innerHTML = ''; return; }
+
+    const best = Math.min(...scores);
+    const avg  = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+
+    scoresEl.innerHTML = scores.map((s, i) => {
+      const cls = s === best ? 'score-chip best' : 'score-chip';
+      return `<div class="${cls}">${s} ms</div>`;
+    }).join('');
+
+    statsEl.innerHTML = `Ø <span>${avg} ms</span> &nbsp;|&nbsp; Bestzeit <span>${best} ms</span>`;
+  }
+
+  // Init
+  renderScores();
+  message.textContent = scores.length > 0 ? 'Klicke zum Starten' : 'Klicke zum Starten';
+  sub.textContent = scores.length > 0 ? `Dein Rekord: ${Math.min(...scores)} ms` : '';
+</script>
+
+</body>
+</html>
